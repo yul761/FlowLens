@@ -63,6 +63,11 @@ In A/B and funnel analyses, deeper interaction steps (especially click/dwell) of
 - “These hashes prove real-world identity.”
 - “This behavior is universal across all regions/devices/logged-in states.”
 
+## Method Transparency
+- Data source: browser-side HAR traces only.
+- Identifier handling: raw values are never published; only redacted snippets + hashes.
+- Scope boundary: this is network evidence, not backend ad-decision telemetry.
+
 ## Why This Matters
 There is a gap between anecdotes (“everything tracks you”) and reverse engineering internals (expensive, brittle, often inaccessible).
 
@@ -77,6 +82,11 @@ npm i
 npx playwright install chromium
 npm run flowlens -- study-matrix --sites <site-list> --scenarios baseline,engaged,ad-click --runs 3
 ```
+
+## Data and Full Write-up
+- Repository: https://github.com/yul761/FlowLens
+- Full-batch summary: `data/reports/published/formal-v1-full-overall-summary.md`
+- Academic-style article: `data/reports/published/public-v1-academic-article.md`
 
 ## What’s Next
 We are extending this to:

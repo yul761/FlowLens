@@ -1,4 +1,9 @@
-# Building FlowLens-Web: A HAR-Driven Data-Flow Observatory for Tracking Research
+---
+title: Building FlowLens-Web: A HAR-Driven Data-Flow Observatory for Tracking Research
+published: false
+description: A reproducible TypeScript CLI for measuring web tracking signals from HAR traces with evidence levels and stability analysis.
+tags: typescript, playwright, privacy, webdev
+---
 
 I wanted a practical answer to one question:
 
@@ -120,6 +125,11 @@ What remains hard:
 - large-site reliability under fixed timeouts
 - anti-bot/session constraints
 - balancing coverage vs runtime cost
+
+## Read the Full Materials
+- Repository: https://github.com/yul761/FlowLens
+- Full-batch summary: `data/reports/published/formal-v1-full-overall-summary.md`
+- Academic-style article: `data/reports/published/public-v1-academic-article.md`
 
 ## If You Want to Build on This
 Next useful extensions:
