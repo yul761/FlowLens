@@ -4,3 +4,5 @@ data/runs/*
 data/reports/*
 !data/runs/.gitkeep
 !data/reports/.gitkeep
+!data/reports/published/
+!data/reports/published/**
