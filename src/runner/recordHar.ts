@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { getEnvironmentProfile, type EnvironmentProfileName } from "./environment";
 
 export type RecordHarOptions = {
   url: string;
@@ -11,6 +12,7 @@ export type RecordHarOptions = {
   urlParams?: Record<string, string>;
   interactionMode?: "none" | "basic" | "engaged";
   navTimeoutMs?: number;
+  environmentProfile?: EnvironmentProfileName;
 };
 
 export async function recordHar(opts: RecordHarOptions): Promise<string> {
@@ -21,6 +23,8 @@ export async function recordHar(opts: RecordHarOptions): Promise<string> {
   const waitMs = Number.isFinite(opts.waitMs) ? Number(opts.waitMs) : 5000;
   const navTimeoutMs = Number.isFinite(opts.navTimeoutMs) ? Number(opts.navTimeoutMs) : 45000;
   const interactionMode = opts.interactionMode ?? "none";
+  const env = getEnvironmentProfile(opts.environmentProfile);
+
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const harPath = path.resolve(opts.out ?? `data/runs/${timestamp}.har`);
   const targetUrl = withUrlParams(opts.url, opts.urlParams);
@@ -32,6 +36,13 @@ export async function recordHar(opts: RecordHarOptions): Promise<string> {
       path: harPath,
       content: "embed",
     },
+    userAgent: env.userAgent,
+    viewport: env.viewport,
+    deviceScaleFactor: env.deviceScaleFactor,
+    isMobile: env.isMobile,
+    hasTouch: env.hasTouch,
+    locale: env.locale,
+    timezoneId: env.timezoneId,
   });
 
   try {
@@ -60,7 +71,10 @@ export async function recordHar(opts: RecordHarOptions): Promise<string> {
   return harPath;
 }
 
-async function slowScroll(page: { evaluate: (fn: () => Promise<void>) => Promise<void>; waitForTimeout: (ms: number) => Promise<void> }): Promise<void> {
+async function slowScroll(page: {
+  evaluate: (fn: () => Promise<void>) => Promise<void>;
+  waitForTimeout: (ms: number) => Promise<void>;
+}): Promise<void> {
   await page.evaluate(async () => {
     const g = globalThis as unknown as {
       window: { innerHeight: number; scrollTo: (options: { top: number; behavior?: "smooth" | "auto" }) => void };
@@ -159,6 +173,10 @@ function parseArgs(argv: string[]): RecordHarOptions {
     interactionMode:
       out.interactionMode === "basic" || out.interactionMode === "engaged" ? out.interactionMode : "none",
     navTimeoutMs: out.navTimeoutMs ? Number(out.navTimeoutMs) : 45000,
+    environmentProfile:
+      out.environmentProfile === "mobile" || out.environmentProfile === "tablet" || out.environmentProfile === "desktop"
+        ? out.environmentProfile
+        : "desktop",
   };
 }
 
@@ -181,7 +199,6 @@ async function gotoWithFallback(
   try {
     await page.goto(url, { waitUntil: "networkidle", timeout });
   } catch {
-    // Some large sites keep background requests alive and never reach networkidle.
     await page.goto(url, { waitUntil: "domcontentloaded", timeout });
   }
 }

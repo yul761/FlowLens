@@ -1,5 +1,6 @@
 import path from "node:path";
 import { recordHar, type RecordHarOptions } from "./recordHar";
+import type { EnvironmentProfileName } from "./environment";
 
 export type MultiRunOptions = {
   url: string;
@@ -11,6 +12,7 @@ export type MultiRunOptions = {
   urlParams?: Record<string, string>;
   interactionMode?: "none" | "basic" | "engaged";
   navTimeoutMs?: number;
+  environmentProfile?: EnvironmentProfileName;
 };
 
 export async function runMultipleSessions(options: MultiRunOptions): Promise<string[]> {
@@ -30,6 +32,7 @@ export async function runMultipleSessions(options: MultiRunOptions): Promise<str
       urlParams: options.urlParams,
       interactionMode: options.interactionMode,
       navTimeoutMs: options.navTimeoutMs,
+      environmentProfile: options.environmentProfile,
     };
 
     const recordedPath = await recordHar(runOptions);

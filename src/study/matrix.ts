@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { analyzeHar } from "../analyze/analyzeHar";
+import { computeRiskScore } from "../analyze/risk";
 import { analyzeStability } from "../analyze/stability";
 import { generateReport } from "../report/generateReport";
+import { parseEnvironmentList, type EnvironmentProfileName } from "../runner/environment";
 import { runMultipleSessions } from "../runner/multiRun";
 import { getScenarioConfig, parseScenarioList, type ScenarioName } from "../runner/scenario";
 
@@ -10,12 +12,14 @@ type MatrixCase = {
   siteName: string;
   url: string;
   scenario: ScenarioName;
+  environment: EnvironmentProfileName;
 };
 
 type MatrixResultRow = {
   site: string;
   url: string;
   scenario: ScenarioName;
+  environment: EnvironmentProfileName;
   runs: number;
   totalRequests: number;
   thirdPartyPercent: number;
@@ -30,9 +34,12 @@ type MatrixResultRow = {
   level4: number;
   level5: number;
   highValueAccepted: number;
+  functionalAccepted: number;
   browserHintsFiltered: number;
   riskScore: number;
   runScoreStd: number;
+  riskCiLow: number;
+  riskCiHigh: number;
   reportPath: string;
   status: "ok" | "failed";
   error?: string;
@@ -41,6 +48,7 @@ type MatrixResultRow = {
 export type StudyMatrixOptions = {
   sites?: string;
   scenarios?: string;
+  envProfiles?: string;
   runs?: number;
   waitMs?: number;
   headful?: boolean;
@@ -59,7 +67,7 @@ export type StudyMatrixOutput = {
 
 export async function runStudyMatrix(options: StudyMatrixOptions): Promise<StudyMatrixOutput> {
   const runs = Math.max(1, Math.floor(options.runs ?? 3));
-  const cases = buildCases(options.sites, options.scenarios);
+  const cases = buildCases(options.sites, options.scenarios, options.envProfiles);
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   const reportPrefix = options.reportPrefix ?? `matrix-${timestamp}`;
   const retries = Math.max(0, Math.floor(options.retries ?? 1));
@@ -86,16 +94,17 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
               urlParams: scenario.urlParams,
               outDir: options.outDir,
               navTimeoutMs: options.navTimeoutMs ?? 45000,
+              environmentProfile: testCase.environment,
             }),
             caseTimeoutMs,
-            `Case timeout for ${testCase.siteName}/${testCase.scenario}`,
+            `Case timeout for ${testCase.siteName}/${testCase.scenario}/${testCase.environment}`,
           ),
         retries,
       );
 
       const stability = analyzeStability(harPaths, 0.7);
       const primaryHar = harPaths[0];
-      const reportBase = `${reportPrefix}-${slug(testCase.siteName)}-${testCase.scenario}`;
+      const reportBase = `${reportPrefix}-${slug(testCase.siteName)}-${testCase.scenario}-${testCase.environment}`;
       const report = generateReport({
         harPath: primaryHar,
         pageUrl: withScenarioUrl(testCase.url, scenario.urlParams),
@@ -120,11 +129,14 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
         const perRun = analyzeHar(har, withScenarioUrl(testCase.url, scenario.urlParams));
         return computeRiskScore(perRun);
       });
+      const risk = computeRiskScore(analysis);
+      const ci = bootstrapMeanCI(runScores);
 
       rows.push({
         site: testCase.siteName,
         url: testCase.url,
         scenario: testCase.scenario,
+        environment: testCase.environment,
         runs,
         totalRequests: analysis.totalRequests,
         thirdPartyPercent: analysis.thirdPartyPercent,
@@ -139,9 +151,12 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
         level4: analysis.evidenceSummary["4"],
         level5: analysis.evidenceSummary["5"],
         highValueAccepted: analysis.qualitySignals.acceptedHighValue,
+        functionalAccepted: analysis.qualitySignals.acceptedFunctional,
         browserHintsFiltered: analysis.qualitySignals.filteredBrowserHint,
-        riskScore: computeRiskScore(analysis),
+        riskScore: risk,
         runScoreStd: stdDev(runScores),
+        riskCiLow: ci.low,
+        riskCiHigh: ci.high,
         reportPath: report.markdownPath,
         status: "ok",
       });
@@ -150,6 +165,7 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
         site: testCase.siteName,
         url: testCase.url,
         scenario: testCase.scenario,
+        environment: testCase.environment,
         runs,
         totalRequests: 0,
         thirdPartyPercent: 0,
@@ -164,9 +180,12 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
         level4: 0,
         level5: 0,
         highValueAccepted: 0,
+        functionalAccepted: 0,
         browserHintsFiltered: 0,
         riskScore: 0,
         runScoreStd: 0,
+        riskCiLow: 0,
+        riskCiHigh: 0,
         reportPath: "",
         status: "failed",
         error: (error as Error).message,
@@ -188,18 +207,22 @@ export async function runStudyMatrix(options: StudyMatrixOptions): Promise<Study
   };
 }
 
-function buildCases(sitesInput: string | undefined, scenariosInput: string | undefined): MatrixCase[] {
+function buildCases(sitesInput: string | undefined, scenariosInput: string | undefined, envInput: string | undefined): MatrixCase[] {
   const sites = parseSites(sitesInput);
   const scenarios = parseScenarioList(scenariosInput);
+  const environments = parseEnvironmentList(envInput);
   const out: MatrixCase[] = [];
 
   for (const site of sites) {
     for (const scenario of scenarios) {
-      out.push({
-        siteName: site.name,
-        url: site.url,
-        scenario,
-      });
+      for (const environment of environments) {
+        out.push({
+          siteName: site.name,
+          url: site.url,
+          scenario,
+          environment,
+        });
+      }
     }
   }
 
@@ -214,6 +237,16 @@ function parseSites(input: string | undefined): Array<{ name: string; url: strin
       { name: "wikipedia", url: "https://www.wikipedia.org" },
       { name: "amazon", url: "https://www.amazon.com" },
       { name: "facebook", url: "https://www.facebook.com" },
+      { name: "instagram", url: "https://www.instagram.com" },
+      { name: "x", url: "https://x.com" },
+      { name: "reddit", url: "https://www.reddit.com" },
+      { name: "linkedin", url: "https://www.linkedin.com" },
+      { name: "apple", url: "https://www.apple.com" },
+      { name: "imdb", url: "https://www.imdb.com" },
+      { name: "nytimes", url: "https://www.nytimes.com" },
+      { name: "guardian", url: "https://www.theguardian.com" },
+      { name: "bestbuy", url: "https://www.bestbuy.com" },
+      { name: "aliexpress", url: "https://www.aliexpress.com" },
     ];
   }
 
@@ -235,19 +268,21 @@ function buildSummaryMarkdown(rows: MatrixResultRow[]): string {
   lines.push("");
   lines.push("## Ranking (Risk Score)");
   lines.push("");
-  lines.push("| Site | Scenario | Risk Score | Third-party % | 3P Domains | Ad-Tech Paths | L3 | L4 | L5 | High-Value IDs | Run Score Std | Report | Status |");
-  lines.push("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|");
+  lines.push(
+    "| Site | Scenario | Env | Risk Score | Risk 95% CI | Third-party % | 3P Domains | Ad-Tech Paths | L3 | L4 | L5 | High-Value | Functional | Run Std | Report | Status |",
+  );
+  lines.push("|---|---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|");
   for (const row of rows) {
     lines.push(
-      `| ${row.site} | ${row.scenario} | ${row.riskScore.toFixed(2)} | ${row.thirdPartyPercent.toFixed(2)}% | ${row.thirdPartyDomains} | ${row.adTechPaths} | ${row.level3} | ${row.level4} | ${row.level5} | ${row.highValueAccepted} | ${row.runScoreStd.toFixed(2)} | ${row.status === "ok" ? path.basename(row.reportPath) : `FAILED: ${truncate(row.error ?? "unknown")}`} | ${row.status} |`,
+      `| ${row.site} | ${row.scenario} | ${row.environment} | ${row.riskScore.toFixed(2)} | [${row.riskCiLow.toFixed(2)}, ${row.riskCiHigh.toFixed(2)}] | ${row.thirdPartyPercent.toFixed(2)}% | ${row.thirdPartyDomains} | ${row.adTechPaths} | ${row.level3} | ${row.level4} | ${row.level5} | ${row.highValueAccepted} | ${row.functionalAccepted} | ${row.runScoreStd.toFixed(2)} | ${row.status === "ok" ? path.basename(row.reportPath) : `FAILED: ${truncate(row.error ?? "unknown")}`} | ${row.status} |`,
     );
   }
   lines.push("");
   lines.push("## Method Notes");
   lines.push("");
   lines.push("- Risk score combines third-party exposure, ad-tech path density, and identifier evidence levels.");
-  lines.push("- Run score standard deviation is a simple stability proxy across repeated runs per case.");
-  lines.push("- High-value IDs excludes browser-hint keys (sec-ch/sec-fetch). Browser-hint filtering counts remain available in CSV.");
+  lines.push("- Risk 95% CI is bootstrapped from run-level risk means per case.");
+  lines.push("- High-value vs functional tiers are key-based weighting layers to reduce false interpretation.");
   lines.push("- Cross-domain reuse indicates linkage capability, not guaranteed ad identity matching.");
   lines.push("- Failed cases do not stop the full matrix and are explicitly marked.");
   return lines.join("\n");
@@ -258,6 +293,7 @@ function buildRankingCsv(rows: MatrixResultRow[]): string {
     "site",
     "url",
     "scenario",
+    "environment",
     "runs",
     "total_requests",
     "third_party_percent",
@@ -272,8 +308,11 @@ function buildRankingCsv(rows: MatrixResultRow[]): string {
     "level4",
     "level5",
     "high_value_accepted",
+    "functional_accepted",
     "browser_hints_filtered",
     "risk_score",
+    "risk_ci_low",
+    "risk_ci_high",
     "run_score_std",
     "report_path",
     "status",
@@ -287,6 +326,7 @@ function buildRankingCsv(rows: MatrixResultRow[]): string {
         row.site,
         row.url,
         row.scenario,
+        row.environment,
         row.runs,
         row.totalRequests,
         row.thirdPartyPercent.toFixed(4),
@@ -301,8 +341,11 @@ function buildRankingCsv(rows: MatrixResultRow[]): string {
         row.level4,
         row.level5,
         row.highValueAccepted,
+        row.functionalAccepted,
         row.browserHintsFiltered,
         row.riskScore.toFixed(4),
+        row.riskCiLow.toFixed(4),
+        row.riskCiHigh.toFixed(4),
         row.runScoreStd.toFixed(4),
         row.reportPath,
         row.status,
@@ -322,19 +365,6 @@ function csvCell(value: string | number): string {
     return `"${s.replace(/\"/g, '""')}"`;
   }
   return s;
-}
-
-function computeRiskScore(analysis: ReturnType<typeof analyzeHar>): number {
-  const base =
-    analysis.thirdPartyPercent * 0.25 +
-    analysis.domainLevelEvidence.length * 1.8 +
-    analysis.workflowSummary.repeatedIdentifierCount * 0.9 +
-    analysis.workflowSummary.crossDomainIdentifierCount * 4 +
-    analysis.workflowSummary.persistentIdentifierCount * 6 +
-    analysis.topDomains.filter((d) => d.thirdParty && d.category !== "unknown").length * 2.2 +
-    analysis.qualitySignals.acceptedHighValue * 0.35;
-
-  return Math.min(100, Number(base.toFixed(2)));
 }
 
 function stdDev(values: number[]): number {
@@ -399,4 +429,28 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: s
       clearTimeout(timer);
     }
   }
+}
+
+function bootstrapMeanCI(values: number[], rounds = 500): { low: number; high: number } {
+  if (values.length === 0) {
+    return { low: 0, high: 0 };
+  }
+  if (values.length === 1) {
+    return { low: values[0], high: values[0] };
+  }
+
+  const means: number[] = [];
+  for (let r = 0; r < rounds; r += 1) {
+    let sum = 0;
+    for (let i = 0; i < values.length; i += 1) {
+      const pick = values[Math.floor(Math.random() * values.length)];
+      sum += pick;
+    }
+    means.push(sum / values.length);
+  }
+
+  means.sort((a, b) => a - b);
+  const low = means[Math.floor(rounds * 0.025)] ?? means[0];
+  const high = means[Math.floor(rounds * 0.975)] ?? means[means.length - 1];
+  return { low: Number(low.toFixed(4)), high: Number(high.toFixed(4)) };
 }

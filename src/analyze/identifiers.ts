@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { etld1 } from "./domain";
 import { hostnameFromUrl, pathFromUrl, type NormalizedHarEntry } from "./har";
+import { signalTierForKey, type SignalTier } from "./signal-rules";
 
 export type IdentifierWhere = "query" | "header" | "cookie" | "authorization" | "post";
 
@@ -21,6 +22,7 @@ export type IdentifierHit = {
   key: string;
   score: number;
   kind: IdentifierKind;
+  signalTier: SignalTier;
   redactedValue: string;
   valueHash: string;
   occurrences: number;
@@ -33,6 +35,7 @@ export type IdentifierExtractionProfile = {
   filteredLowScore: number;
   accepted: number;
   acceptedHighValue: number;
+  acceptedFunctional: number;
 };
 
 type Candidate = {
@@ -46,7 +49,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const LONG_HEX_RE = /^[a-f0-9]{24,}$/i;
 const BASE64ISH_RE = /^[A-Za-z0-9_-]{30,}={0,2}$/;
 const ID_LIKE_KEY_RE = /(id|uid|device|client|session|token|auth)/i;
-const LIKELY_BROWSER_HINT_KEY_RE = /^(sec-ch-|sec-fetch-|accept-language$|user-agent$|upgrade-insecure-requests$)/i;
 
 export function extractIdentifierHits(entries: NormalizedHarEntry[]): IdentifierHit[] {
   const hits: IdentifierHit[] = [];
@@ -65,10 +67,13 @@ export function extractIdentifierHits(entries: NormalizedHarEntry[]): Identifier
       if (!isReasonableKey(c.key)) {
         continue;
       }
-      if (isLikelyBrowserHintKey(c.key)) {
+
+      const tier = signalTierForKey(c.key);
+      if (tier === "browser_hint") {
         continue;
       }
-      const scoreMeta = scoreCandidate(c.key, c.value, c.where);
+
+      const scoreMeta = scoreCandidate(c.key, c.value, c.where, tier);
       if (scoreMeta.score < 0.4) {
         continue;
       }
@@ -81,6 +86,7 @@ export function extractIdentifierHits(entries: NormalizedHarEntry[]): Identifier
         key: c.key,
         score: scoreMeta.score,
         kind: scoreMeta.kind,
+        signalTier: tier,
         redactedValue: redactValue(c.value),
         valueHash: sha256(c.value),
         occurrences: 1,
@@ -113,6 +119,7 @@ export function profileIdentifierExtraction(entries: NormalizedHarEntry[]): Iden
     filteredLowScore: 0,
     accepted: 0,
     acceptedHighValue: 0,
+    acceptedFunctional: 0,
   };
 
   for (const entry of entries) {
@@ -124,18 +131,25 @@ export function profileIdentifierExtraction(entries: NormalizedHarEntry[]): Iden
         profile.filteredUnreasonableKey += 1;
         continue;
       }
-      if (isLikelyBrowserHintKey(c.key)) {
+
+      const tier = signalTierForKey(c.key);
+      if (tier === "browser_hint") {
         profile.filteredBrowserHint += 1;
         continue;
       }
-      const scoreMeta = scoreCandidate(c.key, c.value, c.where);
+
+      const scoreMeta = scoreCandidate(c.key, c.value, c.where, tier);
       if (scoreMeta.score < 0.4) {
         profile.filteredLowScore += 1;
         continue;
       }
+
       profile.accepted += 1;
-      if (scoreMeta.kind !== "unknown" && scoreMeta.score >= 0.68) {
+      if (tier === "high_value" || (scoreMeta.kind !== "unknown" && scoreMeta.score >= 0.72)) {
         profile.acceptedHighValue += 1;
+      }
+      if (tier === "functional") {
+        profile.acceptedFunctional += 1;
       }
     }
   }
@@ -168,7 +182,7 @@ function extractCandidates(entry: NormalizedHarEntry): Candidate[] {
       continue;
     }
 
-    if (key.startsWith("x-") || key.startsWith("sec-")) {
+    if (key.startsWith("x-") || key.startsWith("sec-") || key === "user-agent") {
       list.push({ where: "header", key: h.name, value: h.value });
     }
   }
@@ -267,34 +281,36 @@ function scoreCandidate(
   key: string,
   value: string,
   where: IdentifierWhere,
+  tier: SignalTier,
 ): { score: number; kind: IdentifierKind } {
   const keyLower = key.toLowerCase();
+  const tierBoost = tier === "high_value" ? 0.15 : tier === "functional" ? -0.08 : 0;
 
   if (CLICK_ID_KEYS.has(keyLower)) {
-    return { score: 0.98, kind: "click_id" };
+    return { score: clamp01(0.98 + tierBoost), kind: "click_id" };
   }
   if (UUID_RE.test(value)) {
-    return { score: 0.9, kind: "uuid" };
+    return { score: clamp01(0.9 + tierBoost), kind: "uuid" };
   }
   if (LONG_HEX_RE.test(value)) {
-    return { score: 0.82, kind: "long_hex" };
+    return { score: clamp01(0.82 + tierBoost), kind: "long_hex" };
   }
   if (BASE64ISH_RE.test(value)) {
-    return { score: 0.75, kind: "long_token" };
+    return { score: clamp01(0.75 + tierBoost), kind: "long_token" };
   }
   if (looksLikeOpaqueToken(value)) {
-    return { score: 0.68, kind: "long_token" };
+    return { score: clamp01(0.68 + tierBoost), kind: "long_token" };
   }
 
   if (ID_LIKE_KEY_RE.test(keyLower) && value.length >= 6) {
-    return { score: 0.7, kind: "id_like_key" };
+    return { score: clamp01(0.7 + tierBoost), kind: "id_like_key" };
   }
 
   if ((where === "cookie" || where === "authorization") && value.length >= 8) {
-    return { score: 0.72, kind: "cookie_or_auth" };
+    return { score: clamp01(0.72 + tierBoost), kind: "cookie_or_auth" };
   }
 
-  return { score: 0.1, kind: "unknown" };
+  return { score: clamp01(0.1 + tierBoost), kind: "unknown" };
 }
 
 function redactValue(raw: string): string {
@@ -327,19 +343,19 @@ function isReasonableKey(key: string): boolean {
   return true;
 }
 
-export function isLikelyBrowserHintKey(key: string): boolean {
-  return LIKELY_BROWSER_HINT_KEY_RE.test(key.toLowerCase());
-}
-
 function looksLikeOpaqueToken(value: string): boolean {
   if (value.length < 24 || value.length > 512) {
     return false;
   }
-  if (/\\s/.test(value)) {
+  if (/\s/.test(value)) {
     return false;
   }
   if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) {
     return false;
   }
-  return /^[A-Za-z0-9._~\\-]+$/.test(value);
+  return /^[A-Za-z0-9._~-]+$/.test(value);
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
 }

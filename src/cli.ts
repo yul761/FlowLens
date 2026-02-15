@@ -5,9 +5,13 @@ import { getEntries, inferPageUrlFromEntries, loadHar } from "./analyze/har";
 import { extractIdentifierHits } from "./analyze/identifiers";
 import { analyzeStability } from "./analyze/stability";
 import { generateReport } from "./report/generateReport";
+import { type EnvironmentProfileName } from "./runner/environment";
 import { runMultipleSessions } from "./runner/multiRun";
 import { recordHar } from "./runner/recordHar";
 import { getScenarioConfig, type ScenarioName } from "./runner/scenario";
+import { runStudyAb } from "./study/ab";
+import { runStudyFunnel } from "./study/funnel";
+import { runStudyLongitudinal } from "./study/longitudinal";
 import { runStudyMatrix } from "./study/matrix";
 
 type ParsedArgs = { command?: string; flags: Record<string, string> };
@@ -31,6 +35,7 @@ async function main(): Promise<void> {
       waitMs: flagNum(parsed.flags.waitMs, 5000),
       scroll: flagBool(parsed.flags.scroll),
       navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
     });
     process.stdout.write(`${harPath}\n`);
     return;
@@ -48,6 +53,7 @@ async function main(): Promise<void> {
       scroll: flagBool(parsed.flags.scroll),
       outDir: parsed.flags.outDir,
       navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
     });
 
     process.stdout.write(`${JSON.stringify({ runs, harPaths }, null, 2)}\n`);
@@ -135,6 +141,7 @@ async function main(): Promise<void> {
       urlParams: scenario.urlParams,
       outDir: parsed.flags.outDir,
       navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
     });
 
     const stability = analyzeStability(harPaths, 0.7);
@@ -152,6 +159,7 @@ async function main(): Promise<void> {
 
     process.stdout.write(`HAR files:\n${harPaths.map((p) => `- ${p}`).join("\n")}\n`);
     process.stdout.write(`Scenario: ${scenarioName}\n`);
+    process.stdout.write(`Environment: ${parseEnvProfile(parsed.flags.environmentProfile) ?? "desktop"}\n`);
     process.stdout.write(`Stability rows: ${stability.rows.length}\n`);
     process.stdout.write(`Report: ${report.markdownPath}\nMermaid: ${report.mermaidPath}\n`);
     return;
@@ -161,6 +169,7 @@ async function main(): Promise<void> {
     const output = await runStudyMatrix({
       sites: parsed.flags.sites,
       scenarios: parsed.flags.scenarios,
+      envProfiles: parsed.flags.envProfiles,
       runs: Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3))),
       waitMs: parsed.flags.waitMs ? flagNum(parsed.flags.waitMs, 5000) : undefined,
       headful: flagBool(parsed.flags.headful),
@@ -174,6 +183,63 @@ async function main(): Promise<void> {
     process.stdout.write(`Summary: ${output.summaryMarkdownPath}\n`);
     process.stdout.write(`Ranking CSV: ${output.rankingCsvPath}\n`);
     process.stdout.write(`Case reports:\n${output.caseReports.map((p) => `- ${p}`).join("\n")}\n`);
+    return;
+  }
+
+  if (command === "study-ab") {
+    ensure(parsed.flags.url, "Missing --url for study-ab command.");
+    const out = await runStudyAb({
+      url: parsed.flags.url,
+      runs: Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3))),
+      control: parseScenario(parsed.flags.control),
+      treatment: parseScenarioOr(parsed.flags.treatment, "ad-click"),
+      waitMs: parsed.flags.waitMs ? flagNum(parsed.flags.waitMs, 5000) : undefined,
+      headful: flagBool(parsed.flags.headful),
+      outDir: parsed.flags.outDir,
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
+      prefix: parsed.flags.prefix,
+    });
+    process.stdout.write(`AB report: ${out.reportPath}\n`);
+    process.stdout.write(`Control report: ${out.controlReportPath}\n`);
+    process.stdout.write(`Treatment report: ${out.treatmentReportPath}\n`);
+    return;
+  }
+
+  if (command === "study-longitudinal") {
+    ensure(parsed.flags.url, "Missing --url for study-longitudinal command.");
+    const out = await runStudyLongitudinal({
+      url: parsed.flags.url,
+      runs: Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3))),
+      samples: parsed.flags.samples ? Math.max(1, Math.floor(flagNum(parsed.flags.samples, 7))) : undefined,
+      days: parsed.flags.days ? Math.max(1, Math.floor(flagNum(parsed.flags.days, 7))) : undefined,
+      intervalMs: Math.max(0, Math.floor(flagNum(parsed.flags.intervalMs, 0))),
+      scenario: parseScenario(parsed.flags.scenario),
+      headful: flagBool(parsed.flags.headful),
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
+      prefix: parsed.flags.prefix,
+    });
+
+    process.stdout.write(`Longitudinal summary: ${out.summaryPath}\n`);
+    process.stdout.write(`Sample reports:\n${out.sampleReports.map((p) => `- ${p}`).join("\n")}\n`);
+    return;
+  }
+
+  if (command === "study-funnel") {
+    ensure(parsed.flags.url, "Missing --url for study-funnel command.");
+    const out = await runStudyFunnel({
+      url: parsed.flags.url,
+      runs: Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3))),
+      query: parsed.flags.query,
+      headful: flagBool(parsed.flags.headful),
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      environmentProfile: parseEnvProfile(parsed.flags.environmentProfile),
+      prefix: parsed.flags.prefix,
+    });
+
+    process.stdout.write(`Funnel summary: ${out.summaryPath}\n`);
+    process.stdout.write(`Stage reports:\n${out.stageReports.map((p) => `- ${p}`).join("\n")}\n`);
     return;
   }
 
@@ -224,18 +290,27 @@ function flagNum(value: string | undefined, fallback: number): number {
 function printHelp(): void {
   process.stdout.write(`FlowLens CLI\n\n`);
   process.stdout.write(`Commands:\n`);
-  process.stdout.write(`  record --url <url> [--out <path>] [--headful] [--waitMs 5000] [--scroll]\n`);
   process.stdout.write(
-    `  multi-run --url <url> --runs 3 [--headful] [--waitMs 5000] [--scroll] [--navTimeoutMs 45000]\n`,
+    `  record --url <url> [--out <path>] [--headful] [--waitMs 5000] [--scroll] [--environmentProfile desktop|mobile|tablet]\n`,
+  );
+  process.stdout.write(
+    `  multi-run --url <url> --runs 3 [--headful] [--waitMs 5000] [--scroll] [--navTimeoutMs 45000] [--environmentProfile desktop|mobile|tablet]\n`,
   );
   process.stdout.write(`  analyze --har <path> [--url <url>]\n`);
   process.stdout.write(`  report --har <path> [--url <url>]\n`);
   process.stdout.write(
-    `  study --url <url> --runs 3 [--scenario baseline|engaged|ad-click] [--headful] [--waitMs 5000] [--scroll] [--navTimeoutMs 45000]\n`,
+    `  study --url <url> --runs 3 [--scenario baseline|engaged|ad-click] [--environmentProfile desktop|mobile|tablet]\n`,
   );
   process.stdout.write(
-    `  study-matrix [--sites <url1,url2>] [--scenarios baseline,engaged,ad-click] [--runs 3] [--retries 1] [--navTimeoutMs 45000] [--caseTimeoutMs 240000] [--prefix matrix-exp]\n`,
+    `  study-matrix [--sites <url1,url2>] [--scenarios baseline,engaged,ad-click] [--envProfiles desktop,mobile,tablet] [--runs 3] [--retries 1] [--navTimeoutMs 45000] [--caseTimeoutMs 240000] [--prefix matrix-exp]\n`,
   );
+  process.stdout.write(
+    `  study-ab --url <url> [--control baseline] [--treatment ad-click] [--runs 3] [--environmentProfile desktop|mobile|tablet]\n`,
+  );
+  process.stdout.write(
+    `  study-longitudinal --url <url> [--samples 7|--days 7] [--runs 3] [--scenario engaged] [--intervalMs 0]\n`,
+  );
+  process.stdout.write(`  study-funnel --url <url> [--runs 3] [--query headphones] [--environmentProfile desktop|mobile|tablet]\n`);
   process.stdout.write(`  diff --harA <path> --harB <path> [--threshold 0.7]\n`);
 }
 
@@ -244,6 +319,20 @@ function parseScenario(value: string | undefined): ScenarioName {
     return value;
   }
   return "baseline";
+}
+
+function parseScenarioOr(value: string | undefined, fallback: ScenarioName): ScenarioName {
+  if (value === "baseline" || value === "engaged" || value === "ad-click") {
+    return value;
+  }
+  return fallback;
+}
+
+function parseEnvProfile(value: string | undefined): EnvironmentProfileName | undefined {
+  if (value === "desktop" || value === "mobile" || value === "tablet") {
+    return value;
+  }
+  return undefined;
 }
 
 function withScenarioUrl(url: string, params: Record<string, string> | undefined): string {
