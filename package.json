@@ -1,0 +1,31 @@
+{
+  "name": "flowlens-web",
+  "version": "1.0.0",
+  "description": "HAR-based web data-flow observatory research CLI",
+  "main": "dist/cli.js",
+  "type": "commonjs",
+  "scripts": {
+    "run:record": "ts-node src/runner/recordHar.ts",
+    "run:analyze": "ts-node src/analyze/analyzeHar.ts",
+    "run:report": "ts-node src/report/generateReport.ts",
+    "flowlens": "ts-node src/cli.ts",
+    "build": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "har",
+    "playwright",
+    "privacy",
+    "research"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.58.2",
+    "tldts": "^7.0.23"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}
