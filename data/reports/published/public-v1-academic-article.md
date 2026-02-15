@@ -29,7 +29,7 @@ FlowLens-Web pipeline:
 6. Per-case reporting (Markdown + Mermaid) and matrix summaries.
 
 **Figure 1. System Pipeline (Placeholder).**
-![Figure 1 placeholder: FlowLens-Web pipeline from browser session to HAR, feature extraction, evidence scoring, and report generation.](./figures/figure1-pipeline-placeholder.png)
+![Figure 1 placeholder: FlowLens-Web pipeline from browser session to HAR, feature extraction, evidence scoring, and report generation.](./figures/figure1-pipeline-placeholder.svg)
 
 ### 2.2 Experimental Design
 - Sites: 10
@@ -61,7 +61,7 @@ Each case reports:
 - composite risk score with run-aware summary statistics
 
 **Figure 2. Evidence Ladder (Placeholder).**
-![Figure 2 placeholder: Evidence levels L1-L5 with increasing confidence from domain observation to cross-run persistence.](./figures/figure2-evidence-ladder-placeholder.png)
+![Figure 2 placeholder: Evidence levels L1-L5 with increasing confidence from domain observation to cross-run persistence.](./figures/figure2-evidence-ladder-placeholder.svg)
 
 ## 3. Results
 ### 3.1 Batch Completion
@@ -86,10 +86,10 @@ Longitudinal and repeated-run views showed mixed behavior:
 - others showed recurring hashes consistent with stronger persistence evidence.
 
 **Figure 3. Cross-Site Matrix Ranking (Placeholder).**
-![Figure 3 placeholder: Site-scenario matrix ranked by risk score with failure annotations and confidence ranges.](./figures/figure3-matrix-ranking-placeholder.png)
+![Figure 3 placeholder: Site-scenario matrix ranked by risk score with failure annotations and confidence ranges.](./figures/figure3-matrix-ranking-placeholder.svg)
 
 **Figure 4. Funnel Delta Example (Placeholder).**
-![Figure 4 placeholder: Stage-wise risk deltas (landing, search, click, dwell, return) showing largest increases at interaction transitions.](./figures/figure4-funnel-delta-placeholder.png)
+![Figure 4 placeholder: Stage-wise risk deltas (landing, search, click, dwell, return) showing largest increases at interaction transitions.](./figures/figure4-funnel-delta-placeholder.svg)
 
 ## 4. Discussion
 ### 4.1 What the Evidence Supports

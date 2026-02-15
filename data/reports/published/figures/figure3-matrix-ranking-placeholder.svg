@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="460" viewBox="0 0 1200 460">
+  <rect width="1200" height="460" fill="#0b1020"/>
+  <text x="40" y="60" fill="#e5e7eb" font-size="34" font-family="Arial, sans-serif" font-weight="700">Figure 3 Placeholder: Cross-Site Matrix Ranking</text>
+  <text x="40" y="95" fill="#9ca3af" font-size="18" font-family="Arial, sans-serif">Rows: site-scenario cases | Bars: risk score | Markers: failed cases</text>
+  <rect x="220" y="140" width="860" height="30" fill="#1f2937" rx="6"/>
+  <rect x="220" y="190" width="760" height="30" fill="#1f2937" rx="6"/>
+  <rect x="220" y="240" width="620" height="30" fill="#1f2937" rx="6"/>
+  <rect x="220" y="290" width="430" height="30" fill="#1f2937" rx="6"/>
+  <rect x="220" y="340" width="140" height="30" fill="#1f2937" rx="6"/>
+  <text x="40" y="161" fill="#cbd5e1" font-size="18" font-family="Arial, sans-serif">youtube-engaged</text>
+  <text x="40" y="211" fill="#cbd5e1" font-size="18" font-family="Arial, sans-serif">instagram-ad-click</text>
+  <text x="40" y="261" fill="#cbd5e1" font-size="18" font-family="Arial, sans-serif">linkedin-baseline</text>
+  <text x="40" y="311" fill="#cbd5e1" font-size="18" font-family="Arial, sans-serif">google-ad-click</text>
+  <text x="40" y="361" fill="#cbd5e1" font-size="18" font-family="Arial, sans-serif">amazon-baseline (failed)</text>
+  <circle cx="365" cy="355" r="8" fill="#ef4444"/>
+</svg>
