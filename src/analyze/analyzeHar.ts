@@ -3,7 +3,12 @@ import { trackerCategory } from "./classify";
 import { etld1, isThirdParty } from "./domain";
 import { assignEvidenceLevel, type EvidenceLevel } from "./evidence";
 import { getEntries, hostnameFromUrl, inferPageUrlFromEntries, loadHar } from "./har";
-import { extractIdentifierHits, type IdentifierHit } from "./identifiers";
+import {
+  extractIdentifierHits,
+  profileIdentifierExtraction,
+  type IdentifierExtractionProfile,
+  type IdentifierHit,
+} from "./identifiers";
 import { analyzeReuse } from "./reuse";
 
 export type DomainStat = {
@@ -20,6 +25,31 @@ export type IdentifierEvidenceHit = IdentifierHit & {
   crossDomain: boolean;
 };
 
+export type IdentifierWorkflowRow = {
+  hash: string;
+  hashShort: string;
+  primaryDomain: string;
+  keys: string[];
+  kinds: string[];
+  score: number;
+  evidenceLevel: EvidenceLevel;
+  explanation: string;
+  occurrences: number;
+  domains: string[];
+  crossDomain: boolean;
+  runCount: number;
+  totalRuns: number;
+};
+
+export type BridgeSignal = {
+  hashShort: string;
+  domains: string[];
+  occurrences: number;
+  evidenceLevel: EvidenceLevel;
+  explanation: string;
+  keys: string[];
+};
+
 export type HarAnalysis = {
   harPath: string;
   pageUrl: string;
@@ -31,6 +61,15 @@ export type HarAnalysis = {
   domainLevelEvidence: DomainStat[];
   trackerCounts: Record<string, number>;
   identifierHits: IdentifierEvidenceHit[];
+  workflowIdentifiers: IdentifierWorkflowRow[];
+  bridgeSignals: BridgeSignal[];
+  workflowSummary: {
+    uniqueIdentifierCount: number;
+    repeatedIdentifierCount: number;
+    crossDomainIdentifierCount: number;
+    persistentIdentifierCount: number;
+  };
+  qualitySignals: IdentifierExtractionProfile;
   reuse: ReturnType<typeof analyzeReuse>;
   evidenceSummary: Record<"1" | "2" | "3" | "4" | "5", number>;
 };
@@ -91,6 +130,7 @@ export function analyzeHar(harPath: string, pageUrl?: string, options?: AnalyzeH
   });
 
   const domainLevelEvidence = topDomains.filter((d) => d.thirdParty);
+  const qualitySignals = profileIdentifierExtraction(entries);
   const rawIdentifierHits = extractIdentifierHits(entries);
   const reuse = analyzeReuse(rawIdentifierHits);
 
@@ -117,6 +157,75 @@ export function analyzeHar(harPath: string, pageUrl?: string, options?: AnalyzeH
     "5": 0,
   };
 
+  const workflowIdentifiers: IdentifierWorkflowRow[] = [];
+  for (const [hash, groupedHits] of byHash.entries()) {
+    const first = groupedHits[0];
+    const domains = [...new Set(groupedHits.map((h) => h.domain))].sort();
+    const keys = [...new Set(groupedHits.map((h) => h.key))].sort();
+    const kinds = [...new Set(groupedHits.map((h) => h.kind))].sort();
+    const occurrences = groupedHits.length;
+    const primaryDomain = first?.domain ?? "unknown";
+    const runCount = options?.runPresenceByHash?.get(hash) ?? 1;
+    const totalRuns = options?.totalRuns ?? 1;
+
+    const evidence = assignEvidenceLevel({
+      hashOccurrences: occurrences,
+      domainOccurrences: groupedHits.filter((h) => h.domain === primaryDomain).length,
+      domainCount: domains.length,
+      runCount,
+      totalRuns,
+    });
+
+    evidenceSummary[String(evidence.level) as "2" | "3" | "4" | "5"] += 1;
+
+    workflowIdentifiers.push({
+      hash,
+      hashShort: hash.slice(0, 12),
+      primaryDomain,
+      keys,
+      kinds,
+      score: Math.max(...groupedHits.map((h) => h.score)),
+      evidenceLevel: evidence.level,
+      explanation: evidence.explanation,
+      occurrences,
+      domains,
+      crossDomain: domains.length >= 2,
+      runCount,
+      totalRuns,
+    });
+  }
+
+  workflowIdentifiers.sort((a, b) => {
+    if (b.evidenceLevel !== a.evidenceLevel) {
+      return b.evidenceLevel - a.evidenceLevel;
+    }
+    if (b.occurrences !== a.occurrences) {
+      return b.occurrences - a.occurrences;
+    }
+    return b.score - a.score;
+  });
+
+  const bridgeSignals: BridgeSignal[] = workflowIdentifiers
+    .filter((row) => row.crossDomain)
+    .slice(0, 20)
+    .map((row) => ({
+      hashShort: row.hashShort,
+      domains: row.domains,
+      occurrences: row.occurrences,
+      evidenceLevel: row.evidenceLevel,
+      explanation: row.explanation,
+      keys: row.keys,
+    }));
+
+  const workflowSummary = {
+    uniqueIdentifierCount: workflowIdentifiers.length,
+    repeatedIdentifierCount: workflowIdentifiers.filter((row) => row.occurrences >= 2).length,
+    crossDomainIdentifierCount: workflowIdentifiers.filter((row) => row.crossDomain).length,
+    persistentIdentifierCount: workflowIdentifiers.filter(
+      (row) => row.totalRuns >= 2 && row.runCount >= 2,
+    ).length,
+  };
+
   const identifierHits: IdentifierEvidenceHit[] = rawIdentifierHits.map((hit) => {
     const hashOccurrences = byHash.get(hit.valueHash)?.length ?? 1;
     const domainCounts = byHashDomainOccurrences.get(hit.valueHash) ?? new Map<string, number>();
@@ -130,8 +239,6 @@ export function analyzeHar(harPath: string, pageUrl?: string, options?: AnalyzeH
       runCount: options?.runPresenceByHash?.get(hit.valueHash),
       totalRuns: options?.totalRuns,
     });
-
-    evidenceSummary[String(evidence.level) as "2" | "3" | "4" | "5"] += 1;
 
     return {
       ...hit,
@@ -152,6 +259,10 @@ export function analyzeHar(harPath: string, pageUrl?: string, options?: AnalyzeH
     domainLevelEvidence,
     trackerCounts,
     identifierHits,
+    workflowIdentifiers,
+    bridgeSignals,
+    workflowSummary,
+    qualitySignals,
     reuse,
     evidenceSummary,
   };

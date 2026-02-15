@@ -26,6 +26,15 @@ export type IdentifierHit = {
   occurrences: number;
 };
 
+export type IdentifierExtractionProfile = {
+  totalCandidates: number;
+  filteredUnreasonableKey: number;
+  filteredBrowserHint: number;
+  filteredLowScore: number;
+  accepted: number;
+  acceptedHighValue: number;
+};
+
 type Candidate = {
   where: IdentifierWhere;
   key: string;
@@ -37,6 +46,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const LONG_HEX_RE = /^[a-f0-9]{24,}$/i;
 const BASE64ISH_RE = /^[A-Za-z0-9_-]{30,}={0,2}$/;
 const ID_LIKE_KEY_RE = /(id|uid|device|client|session|token|auth)/i;
+const LIKELY_BROWSER_HINT_KEY_RE = /^(sec-ch-|sec-fetch-|accept-language$|user-agent$|upgrade-insecure-requests$)/i;
 
 export function extractIdentifierHits(entries: NormalizedHarEntry[]): IdentifierHit[] {
   const hits: IdentifierHit[] = [];
@@ -52,6 +62,12 @@ export function extractIdentifierHits(entries: NormalizedHarEntry[]): Identifier
     const candidates = extractCandidates(entry);
 
     for (const c of candidates) {
+      if (!isReasonableKey(c.key)) {
+        continue;
+      }
+      if (isLikelyBrowserHintKey(c.key)) {
+        continue;
+      }
       const scoreMeta = scoreCandidate(c.key, c.value, c.where);
       if (scoreMeta.score < 0.4) {
         continue;
@@ -87,6 +103,44 @@ export function extractIdentifierHits(entries: NormalizedHarEntry[]): Identifier
     }
     return b.occurrences - a.occurrences;
   });
+}
+
+export function profileIdentifierExtraction(entries: NormalizedHarEntry[]): IdentifierExtractionProfile {
+  const profile: IdentifierExtractionProfile = {
+    totalCandidates: 0,
+    filteredUnreasonableKey: 0,
+    filteredBrowserHint: 0,
+    filteredLowScore: 0,
+    accepted: 0,
+    acceptedHighValue: 0,
+  };
+
+  for (const entry of entries) {
+    const candidates = extractCandidates(entry);
+    profile.totalCandidates += candidates.length;
+
+    for (const c of candidates) {
+      if (!isReasonableKey(c.key)) {
+        profile.filteredUnreasonableKey += 1;
+        continue;
+      }
+      if (isLikelyBrowserHintKey(c.key)) {
+        profile.filteredBrowserHint += 1;
+        continue;
+      }
+      const scoreMeta = scoreCandidate(c.key, c.value, c.where);
+      if (scoreMeta.score < 0.4) {
+        profile.filteredLowScore += 1;
+        continue;
+      }
+      profile.accepted += 1;
+      if (scoreMeta.kind !== "unknown" && scoreMeta.score >= 0.68) {
+        profile.acceptedHighValue += 1;
+      }
+    }
+  }
+
+  return profile;
 }
 
 function extractCandidates(entry: NormalizedHarEntry): Candidate[] {
@@ -228,16 +282,19 @@ function scoreCandidate(
   if (BASE64ISH_RE.test(value)) {
     return { score: 0.75, kind: "long_token" };
   }
+  if (looksLikeOpaqueToken(value)) {
+    return { score: 0.68, kind: "long_token" };
+  }
 
   if (ID_LIKE_KEY_RE.test(keyLower) && value.length >= 6) {
     return { score: 0.7, kind: "id_like_key" };
   }
 
-  if ((where === "cookie" || where === "authorization") && value.length >= 12) {
+  if ((where === "cookie" || where === "authorization") && value.length >= 8) {
     return { score: 0.72, kind: "cookie_or_auth" };
   }
 
-  return { score: 0.4, kind: "unknown" };
+  return { score: 0.1, kind: "unknown" };
 }
 
 function redactValue(raw: string): string {
@@ -252,4 +309,37 @@ function redactValue(raw: string): string {
 
 function sha256(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
+}
+
+function isReasonableKey(key: string): boolean {
+  if (!key) {
+    return false;
+  }
+  if (key.length > 80) {
+    return false;
+  }
+  if (/\s/.test(key)) {
+    return false;
+  }
+  if (/[{}()<>]/.test(key)) {
+    return false;
+  }
+  return true;
+}
+
+export function isLikelyBrowserHintKey(key: string): boolean {
+  return LIKELY_BROWSER_HINT_KEY_RE.test(key.toLowerCase());
+}
+
+function looksLikeOpaqueToken(value: string): boolean {
+  if (value.length < 24 || value.length > 512) {
+    return false;
+  }
+  if (/\\s/.test(value)) {
+    return false;
+  }
+  if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) {
+    return false;
+  }
+  return /^[A-Za-z0-9._~\\-]+$/.test(value);
 }

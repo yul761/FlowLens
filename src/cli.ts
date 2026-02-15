@@ -7,6 +7,8 @@ import { analyzeStability } from "./analyze/stability";
 import { generateReport } from "./report/generateReport";
 import { runMultipleSessions } from "./runner/multiRun";
 import { recordHar } from "./runner/recordHar";
+import { getScenarioConfig, type ScenarioName } from "./runner/scenario";
+import { runStudyMatrix } from "./study/matrix";
 
 type ParsedArgs = { command?: string; flags: Record<string, string> };
 
@@ -28,6 +30,7 @@ async function main(): Promise<void> {
       headful: flagBool(parsed.flags.headful),
       waitMs: flagNum(parsed.flags.waitMs, 5000),
       scroll: flagBool(parsed.flags.scroll),
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
     });
     process.stdout.write(`${harPath}\n`);
     return;
@@ -44,6 +47,7 @@ async function main(): Promise<void> {
       waitMs: flagNum(parsed.flags.waitMs, 5000),
       scroll: flagBool(parsed.flags.scroll),
       outDir: parsed.flags.outDir,
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
     });
 
     process.stdout.write(`${JSON.stringify({ runs, harPaths }, null, 2)}\n`);
@@ -118,32 +122,58 @@ async function main(): Promise<void> {
   if (command === "study") {
     ensure(parsed.flags.url, "Missing --url for study command.");
     const runs = Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3)));
+    const scenarioName = parseScenario(parsed.flags.scenario);
+    const scenario = getScenarioConfig(scenarioName);
 
     const harPaths = await runMultipleSessions({
       url: parsed.flags.url,
       runs,
       headful: flagBool(parsed.flags.headful),
-      waitMs: flagNum(parsed.flags.waitMs, 5000),
-      scroll: flagBool(parsed.flags.scroll),
+      waitMs: parsed.flags.waitMs ? flagNum(parsed.flags.waitMs, scenario.waitMs) : scenario.waitMs,
+      scroll: parsed.flags.scroll ? flagBool(parsed.flags.scroll) : scenario.scroll,
+      interactionMode: scenario.interactionMode,
+      urlParams: scenario.urlParams,
       outDir: parsed.flags.outDir,
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
     });
 
     const stability = analyzeStability(harPaths, 0.7);
     const reportTimestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const report = generateReport({
       harPath: harPaths[0],
-      pageUrl: parsed.flags.url,
+      pageUrl: withScenarioUrl(parsed.flags.url, scenario.urlParams),
       outBaseName: reportTimestamp,
       headful: flagBool(parsed.flags.headful),
-      waitMs: flagNum(parsed.flags.waitMs, 5000),
-      scroll: flagBool(parsed.flags.scroll),
+      waitMs: parsed.flags.waitMs ? flagNum(parsed.flags.waitMs, scenario.waitMs) : scenario.waitMs,
+      scroll: parsed.flags.scroll ? flagBool(parsed.flags.scroll) : scenario.scroll,
       runCount: runs,
       harPathsForStability: harPaths,
     });
 
     process.stdout.write(`HAR files:\n${harPaths.map((p) => `- ${p}`).join("\n")}\n`);
+    process.stdout.write(`Scenario: ${scenarioName}\n`);
     process.stdout.write(`Stability rows: ${stability.rows.length}\n`);
     process.stdout.write(`Report: ${report.markdownPath}\nMermaid: ${report.mermaidPath}\n`);
+    return;
+  }
+
+  if (command === "study-matrix") {
+    const output = await runStudyMatrix({
+      sites: parsed.flags.sites,
+      scenarios: parsed.flags.scenarios,
+      runs: Math.max(1, Math.floor(flagNum(parsed.flags.runs, 3))),
+      waitMs: parsed.flags.waitMs ? flagNum(parsed.flags.waitMs, 5000) : undefined,
+      headful: flagBool(parsed.flags.headful),
+      outDir: parsed.flags.outDir,
+      reportPrefix: parsed.flags.prefix,
+      retries: Math.max(0, Math.floor(flagNum(parsed.flags.retries, 1))),
+      navTimeoutMs: flagNum(parsed.flags.navTimeoutMs, 45000),
+      caseTimeoutMs: flagNum(parsed.flags.caseTimeoutMs, 240000),
+    });
+
+    process.stdout.write(`Summary: ${output.summaryMarkdownPath}\n`);
+    process.stdout.write(`Ranking CSV: ${output.rankingCsvPath}\n`);
+    process.stdout.write(`Case reports:\n${output.caseReports.map((p) => `- ${p}`).join("\n")}\n`);
     return;
   }
 
@@ -195,11 +225,36 @@ function printHelp(): void {
   process.stdout.write(`FlowLens CLI\n\n`);
   process.stdout.write(`Commands:\n`);
   process.stdout.write(`  record --url <url> [--out <path>] [--headful] [--waitMs 5000] [--scroll]\n`);
-  process.stdout.write(`  multi-run --url <url> --runs 3 [--headful] [--waitMs 5000] [--scroll]\n`);
+  process.stdout.write(
+    `  multi-run --url <url> --runs 3 [--headful] [--waitMs 5000] [--scroll] [--navTimeoutMs 45000]\n`,
+  );
   process.stdout.write(`  analyze --har <path> [--url <url>]\n`);
   process.stdout.write(`  report --har <path> [--url <url>]\n`);
-  process.stdout.write(`  study --url <url> --runs 3 [--headful] [--waitMs 5000] [--scroll]\n`);
+  process.stdout.write(
+    `  study --url <url> --runs 3 [--scenario baseline|engaged|ad-click] [--headful] [--waitMs 5000] [--scroll] [--navTimeoutMs 45000]\n`,
+  );
+  process.stdout.write(
+    `  study-matrix [--sites <url1,url2>] [--scenarios baseline,engaged,ad-click] [--runs 3] [--retries 1] [--navTimeoutMs 45000] [--caseTimeoutMs 240000] [--prefix matrix-exp]\n`,
+  );
   process.stdout.write(`  diff --harA <path> --harB <path> [--threshold 0.7]\n`);
+}
+
+function parseScenario(value: string | undefined): ScenarioName {
+  if (value === "engaged" || value === "ad-click") {
+    return value;
+  }
+  return "baseline";
+}
+
+function withScenarioUrl(url: string, params: Record<string, string> | undefined): string {
+  if (!params || Object.keys(params).length === 0) {
+    return url;
+  }
+  const u = new URL(url);
+  for (const [k, v] of Object.entries(params)) {
+    u.searchParams.set(k, v);
+  }
+  return u.toString();
 }
 
 main().catch((error) => {

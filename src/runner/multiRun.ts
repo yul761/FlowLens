@@ -8,6 +8,9 @@ export type MultiRunOptions = {
   headful?: boolean;
   waitMs?: number;
   scroll?: boolean;
+  urlParams?: Record<string, string>;
+  interactionMode?: "none" | "basic" | "engaged";
+  navTimeoutMs?: number;
 };
 
 export async function runMultipleSessions(options: MultiRunOptions): Promise<string[]> {
@@ -24,6 +27,9 @@ export async function runMultipleSessions(options: MultiRunOptions): Promise<str
       headful: options.headful,
       waitMs: options.waitMs,
       scroll: options.scroll,
+      urlParams: options.urlParams,
+      interactionMode: options.interactionMode,
+      navTimeoutMs: options.navTimeoutMs,
     };
 
     const recordedPath = await recordHar(runOptions);
